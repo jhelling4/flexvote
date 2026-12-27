@@ -855,7 +855,7 @@ BEGIN
                   JOIN pairwise_matrix(p_poll_id) pm
                     ON pm.option_a = tg.r_oid AND pm.option_b = partner.r_oid
                   WHERE partner.r_crossed = tg.r_crossed
-                    AND partner.grp_round = tg.grp_round
+                    AND partner.grp_round IS NOT DISTINCT FROM tg.grp_round
                     AND partner.r_tot  = tg.r_tot
                     AND partner.r_prev = tg.r_prev
                     AND partner.r_first= tg.r_first
