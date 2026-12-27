@@ -70,3 +70,12 @@ option { background: var(--paper); color: var(--ink); }
 [data-theme=consensus] :is(input, select, textarea) { border-radius: 0; }
 [data-theme=consensus] .main { border-radius: 0; rotate: -1deg; }
 [data-theme=consensus] .paper { border: 3px solid var(--ink); }
+
+/* Wide lettering needs the whole line on phones, so the score goes underneath. */
+@media (max-width: 480px) {
+  :is([data-theme=centralism], [data-theme=managed]) .winners li { display: grid; grid-template-columns: auto 1fr; gap: 0 16px; }
+  :is([data-theme=centralism], [data-theme=managed]) .winners .rosette { grid-row: span 2; }
+  :is([data-theme=centralism], [data-theme=managed]) .winners .label { align-self: end; }
+  :is([data-theme=centralism], [data-theme=managed]) .winners .label:last-child { grid-row: span 2; align-self: center; }
+  :is([data-theme=centralism], [data-theme=managed]) .winners .value { margin: 4px 0 0; padding: 0; }
+}
