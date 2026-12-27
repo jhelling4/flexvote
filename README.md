@@ -22,6 +22,7 @@ Anyone with it can close, reopen or delete the poll.
 
 - `app.js`: the pages
 - `methods.js`: names and explanations for each counting method
+- `guidance.js`: descriptions and recommendations on the Make a poll page
 - `config.js`: the Supabase address and public key
 - `supabase/`: a copy of the database tables, rules and functions
 - `.github/workflows/keep-alive.yml`: stops the free Supabase project pausing

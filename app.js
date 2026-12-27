@@ -1,5 +1,6 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { METHODS, availableMethods, defaultMethod, readResult } from './methods.js';
+import { guidance } from './guidance.js';
 
 const app = document.getElementById('app');
 const announce = (text) => { document.getElementById('announce').textContent = text; };
@@ -99,8 +100,10 @@ function newPage() {
   const depth = h('input', { id: 'depth', type: 'number', inputmode: 'numeric', min: '2', max: '50', 'aria-describedby': 'depth-help', oninput: drawLeast });
   const least = h('select', { id: 'least', 'aria-describedby': 'least-help', onchange: () => { wantedLeast = Number(least.value); } });
   let wantedLeast = 2;
-  const method = h('select', { id: 'method', onchange: explain });
-  const how = h('p', { class: 'help' });
+  const method = h('select', { id: 'method', 'aria-describedby': 'method-help', onchange: explain });
+  const how = h('p', { id: 'method-help', class: 'help' });
+  const depthHelp = h('p', { id: 'depth-help', class: 'help' });
+  const leastHelp = h('p', { id: 'least-help', class: 'help' });
   const error = h('p', { class: 'error', role: 'alert' });
   const send = h('button', { class: 'main' }, 'Create poll');
   const kinds = [['SW', 'One winner'], ['MW', 'Several winners'], ['SO', 'Just a ranking']].map(([value, label], i) =>
@@ -120,7 +123,12 @@ function newPage() {
     const chosen = Math.min(wantedLeast, top);
     least.replaceChildren(...Array.from({ length: top - 1 }, (_, i) => h('option', { value: i + 2, selected: i + 2 === chosen }, String(i + 2))));
   }
-  function explain() { how.textContent = METHODS[method.value].how; }
+  function explain() {
+    const tips = guidance(method.value);
+    how.textContent = tips.about || METHODS[method.value].how;
+    depthHelp.textContent = tips.max;
+    leastHelp.textContent = tips.min;
+  }
   function pickKind() {
     const k = kind();
     seatsRow.hidden = k !== 'MW';
@@ -159,10 +167,8 @@ function newPage() {
     h('fieldset', { class: 'field' }, h('legend', {}, 'Result'), kinds),
     seatsRow,
     h('div', { class: 'field' }, h('label', { for: 'method' }, 'Counting method'), method, how),
-    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank (optional)'), depth,
-      h('p', { id: 'depth-help', class: 'help' }, 'Leave this empty to let people rank everything. A limit helps with long lists.')),
-    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least,
-      h('p', { id: 'least-help', class: 'help' }, 'Ballots with fewer than this can’t be submitted.')),
+    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank (optional)'), depth, depthHelp),
+    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least, leastHelp),
     error, send);
   show('Make a poll', h('h1', {}, 'Make a poll'), form);
   pickKind();
