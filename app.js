@@ -1,6 +1,6 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { METHODS, availableMethods, defaultMethod, readResult } from './methods.js';
-import { guidance } from './guidance.js';
+import { aboutMethod, minRange, maxRange, voterInstructions } from './guidance.js';
 import { THEMES, applyTheme } from './themes.js';
 import { installSection } from './install.js';
 
@@ -109,15 +109,15 @@ function newPage() {
   const about = h('textarea', { id: 'about', rows: '2', maxlength: '1000' });
   const options = h('textarea', { id: 'options', rows: '6', required: true, 'aria-describedby': 'options-help', oninput: refresh });
   const helpText = h('p', { id: 'options-help', class: 'help' });
-  const seats = h('input', { id: 'seats', type: 'number', inputmode: 'numeric', min: '2', max: '49', value: '2' });
+  const seats = h('input', { id: 'seats', type: 'number', inputmode: 'numeric', min: '2', max: '49', value: '2', oninput: drawLimits });
   const seatsRow = h('div', { class: 'field' }, h('label', { for: 'seats' }, 'Number of winners'), seats);
-  const depth = h('input', { id: 'depth', type: 'number', inputmode: 'numeric', min: '2', max: '50', 'aria-describedby': 'depth-help', oninput: drawLeast });
-  const least = h('select', { id: 'least', 'aria-describedby': 'least-help', onchange: () => { wantedLeast = Number(least.value); } });
-  let wantedLeast = 2;
+  // What the poll maker picked, kept while other fields change. Null means no pick yet.
+  const wanted = { least: null, depth: null };
+  const limit = (id) => h('select', { id, onchange: (e) => { wanted[id] = Number(e.target.value); drawLimits(); } });
+  const depth = limit('depth');
+  const least = limit('least');
   const method = h('select', { id: 'method', 'aria-describedby': 'method-help', onchange: explain });
   const how = h('p', { id: 'method-help', class: 'help' });
-  const depthHelp = h('p', { id: 'depth-help', class: 'help' });
-  const leastHelp = h('p', { id: 'least-help', class: 'help' });
   const error = h('p', { class: 'error', role: 'alert' });
   const send = h('button', { class: 'main' }, 'Create poll');
   const kinds = [['SW', 'One winner'], ['MW', 'Several winners'], ['SO', 'Just a ranking']].map(([value, label], i) =>
@@ -128,20 +128,26 @@ function newPage() {
   function refresh() {
     const n = lines().length;
     helpText.textContent = `Put each option on its own line.${n ? ` ${plural(n, 'option')} so far.` : ''}`;
-    drawLeast();
+    drawLimits();
   }
-  // Offer 2 up to the most a person can rank, or up to every option if that is blank.
-  function drawLeast() {
+  // Fill both limits from the method's rules, and lock any that leave no choice.
+  function drawLimits() {
     const n = lines().length;
-    const top = Math.max(2, Math.min(Number(depth.value) || n, n));
-    const chosen = Math.min(wantedLeast, top);
-    least.replaceChildren(...Array.from({ length: top - 1 }, (_, i) => h('option', { value: i + 2, selected: i + 2 === chosen }, String(i + 2))));
+    const fill = (select, range) => {
+      const [low, high] = range || [0, -1];
+      const chosen = Math.min(Math.max(wanted[select.id] ?? low, low), high);
+      select.replaceChildren(...Array.from({ length: high - low + 1 }, (_, i) => h('option', { value: low + i, selected: low + i === chosen }, String(low + i))));
+      select.disabled = high <= low;
+      return chosen;
+    };
+    if (n < 2) { fill(least); fill(depth); return; }
+    const winners = kind() === 'MW' ? Math.min(Math.max(Number(seats.value) || 2, 2), n - 1) : 1;
+    const min = fill(least, minRange(method.value, n, winners));
+    fill(depth, maxRange(method.value, n, min));
   }
   function explain() {
-    const tips = guidance(method.value);
-    how.textContent = tips.about || METHODS[method.value].how;
-    depthHelp.textContent = tips.max;
-    leastHelp.textContent = tips.min;
+    how.textContent = aboutMethod(method.value);
+    drawLimits();
   }
   function pickKind() {
     const k = kind();
@@ -162,7 +168,7 @@ function newPage() {
         p_title: title.value, p_description: about.value, p_options: lines(), p_typekey: method.value,
         p_seat_count: kind() === 'MW' ? Number(seats.value) : null,
         p_max_depth: depth.value ? Number(depth.value) : null,
-        p_min_depth: Number(least.value),
+        p_min_depth: least.value ? Number(least.value) : null,
         p_theme: theme.pick.value,
       });
       store.set('mine', [{ title: title.value.trim(), admin: made.admin_code }, ...myPolls()]);
@@ -182,8 +188,8 @@ function newPage() {
     h('fieldset', { class: 'field' }, h('legend', {}, 'Result'), kinds),
     seatsRow,
     h('div', { class: 'field' }, h('label', { for: 'method' }, 'Counting method'), method, how),
-    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank (optional)'), depth, depthHelp),
-    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least, leastHelp),
+    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank'), depth),
+    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least),
     theme.box,
     error, send);
   show('Make a poll', h('h1', {}, 'Make a poll'), form);
@@ -425,20 +431,13 @@ function votePage(poll, code) {
 
   show(poll.title, h('h1', {}, poll.title),
     poll.description && h('p', {}, poll.description),
-    h('p', {}, instructions(min, max, poll.options.length)),
+    h('p', {}, voterInstructions(poll.typekey, min, max, poll.options.length)),
     h('form', { onsubmit: submit },
       h('section', { class: 'paper' }, h('h2', {}, 'Your ballot'), picks, count),
       poolTitle, pool,
       h('div', { class: 'stack' }, h('label', { for: 'name' }, 'Your name (optional)'), name,
         h('p', { id: 'name-help', class: 'help' }, 'Whoever runs this poll can see your ballot and the name on it.'), error, send)));
   draw();
-}
-
-function instructions(min, max, total) {
-  if (min === total) return `Rank all ${total} options, best first.`;
-  if (min === max) return `Rank ${max} of the ${total} options, best first.`;
-  if (min > 1) return `Rank ${min} to ${max} of the ${total} options, best first.`;
-  return max < total ? `Rank up to ${max} of the ${total} options, best first.` : 'Rank the options, best first.';
 }
 
 function votedPage(poll, code, fresh) {

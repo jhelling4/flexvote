@@ -106,6 +106,7 @@ legend { padding: 0; font-weight: 600; margin-bottom: 4px; }
 .choice { display: flex; align-items: center; gap: 12px; min-height: 44px; margin: 0; font-weight: 400; cursor: pointer; }
 .choice input { width: 22px; height: 22px; min-height: 0; margin: 0; padding: 0; accent-color: var(--ink); }
 #seats, #depth, #least { width: 7rem; }
+select:disabled { opacity: .6; cursor: default; }
 .copy { display: flex; gap: 8px; }
 .copy input { flex: 1; min-width: 0; text-overflow: ellipsis; }
 .copy .main { flex: none; min-width: 6.5rem; padding: 10px 16px; }

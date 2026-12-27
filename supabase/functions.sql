@@ -3178,6 +3178,10 @@ DECLARE
     v_count   integer;
     v_outcome text := left(p_typekey, 2);
     v_seats   integer;
+    v_format  text := right(p_typekey, 2);
+    v_min_low integer;
+    v_min     integer;
+    v_max_low integer;
     v_depth   integer;
     v_poll    uuid;
     v_share   text;
@@ -3221,14 +3225,23 @@ BEGIN
         RAISE EXCEPTION 'Choose at least 2 winners, and fewer winners than options.';
     END IF;
 
-    v_depth := coalesce(p_max_depth, v_count);
-    IF v_depth < coalesce(v_seats, 1) OR v_depth > v_count THEN
-        RAISE EXCEPTION 'Let people rank between % and % options.', coalesce(v_seats, 1), v_count;
-    END IF;
-
-    -- Left out (as older copies of the page do), there is no minimum.
-    IF p_min_depth IS NOT NULL AND (p_min_depth < 2 OR p_min_depth > v_depth) THEN
-        RAISE EXCEPTION 'The minimum to rank must be between 2 and %.', v_depth;
+    -- Ranking limits by method, matching guidance.js. A limit left out gets the lowest value allowed.
+    v_min_low := CASE
+        WHEN v_format IN ('CO', 'IC') THEN LEAST(10, v_count)
+        WHEN v_format = 'SC' THEN LEAST(GREATEST(10, v_seats + 1), v_count)
+        WHEN v_format = 'BO' THEN GREATEST(2, coalesce(v_seats, 1))
+        ELSE coalesce(v_seats, 1) + 1 END;
+    v_min := coalesce(p_min_depth, v_min_low);
+    v_max_low := CASE
+        WHEN v_format IN ('IC', 'SC') THEN v_min
+        WHEN v_format IN ('BU', 'IT', 'ST') THEN GREATEST(v_count / 2, v_min)
+        ELSE v_count END;
+    v_depth := coalesce(p_max_depth, v_max_low);
+    IF v_min < v_min_low
+       OR v_min > (CASE WHEN v_format IN ('CO', 'IC', 'SC') THEN v_count ELSE v_min_low END)
+       OR v_depth < v_max_low
+       OR v_depth > (CASE WHEN v_format IN ('IC', 'SC') THEN v_min ELSE v_count END) THEN
+        RAISE EXCEPTION 'Those ranking limits don''t fit this counting method. Refresh the page and try again.';
     END IF;
 
     IF p_theme IS NULL OR p_theme NOT IN ('standard', 'centralism', 'managed', 'demokratia', 'consensus') THEN
@@ -3247,7 +3260,7 @@ BEGIN
     INSERT INTO public.polls (title, description, outcome, format, typekey,
                               candidate_count, seat_count, config, access_token, admin_token, theme)
     VALUES (v_title, v_desc, v_outcome, right(p_typekey, 2), p_typekey,
-            v_count, v_seats, jsonb_strip_nulls(jsonb_build_object('max_depth', v_depth, 'min_depth', p_min_depth)), v_share, v_admin, p_theme)
+            v_count, v_seats, jsonb_strip_nulls(jsonb_build_object('max_depth', v_depth, 'min_depth', v_min)), v_share, v_admin, p_theme)
     RETURNING id INTO v_poll;
 
     INSERT INTO public.options (poll_id, label, display_order)
