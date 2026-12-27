@@ -1,0 +1,19 @@
+# Free Supabase projects pause after about a week without database activity.
+# This asks the database for a poll that doesn't exist, which counts as activity.
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: '23 14 */2 * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          curl -fsS --retry 3 -X POST \
+            'https://zmcofhkroptancyfxggc.supabase.co/rest/v1/rpc/get_poll' \
+            -H 'apikey: sb_publishable_lj9NhI94TW2i4v_Uk982nA_BXRkAm5P' \
+            -H 'Content-Type: application/json' \
+            -d '{"p_access_token":"keep-alive-check"}'
