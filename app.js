@@ -182,14 +182,14 @@ function newPage() {
   }
 
   const form = h('form', { onsubmit: submit },
-    h('div', { class: 'field' }, h('label', { for: 'title' }, 'What are you deciding?'), title),
+    h('div', { class: 'field' }, h('label', { for: 'title' }, 'Poll name'), title),
     h('div', { class: 'field' }, h('label', { for: 'about' }, 'Description (optional)'), about),
     h('div', { class: 'field' }, h('label', { for: 'options' }, 'Options'), options, helpText),
     h('fieldset', { class: 'field' }, h('legend', {}, 'Result'), kinds),
     seatsRow,
     h('div', { class: 'field' }, h('label', { for: 'method' }, 'Counting method'), method, how),
-    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank'), depth),
-    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least),
+    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Maximum candidates a voter can rank'), depth),
+    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum candidates a voter must rank'), least),
     theme.box,
     error, send);
   show('Make a poll', h('h1', {}, 'Make a poll'), form);
