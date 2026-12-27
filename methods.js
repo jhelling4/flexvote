@@ -25,7 +25,7 @@ export const METHODS = {
 };
 
 export function availableMethods(poll) {
-  return Object.keys(METHODS).filter((k) => !k.startsWith('MW') || poll.seat_count >= 1);
+  return Object.keys(METHODS).filter((k) => !k.startsWith('MW') || poll.seat_count >= 2 || k === poll.typekey);
 }
 
 // The count to show first: the poll's own, or a stand-in if it isn't built yet.

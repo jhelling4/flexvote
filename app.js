@@ -46,6 +46,7 @@ async function rpc(name, args) {
 
 const voteLink = (code) => `#/p/${encodeURIComponent(code)}`;
 const resultsLink = (code) => `${voteLink(code)}/results`;
+const adminLink = (admin) => `#/a/${encodeURIComponent(admin)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function show(title, ...nodes) {
@@ -75,7 +76,156 @@ function home() {
     h('p', {}, 'Open the link your friend sent, or enter the share code here.'),
     h('form', { onsubmit: submit, class: 'stack' },
       h('label', { for: 'code' }, 'Share code or link'), input,
-      h('button', { class: 'main' }, 'Open poll')));
+      h('button', { class: 'main' }, 'Open poll')),
+    h('h2', {}, 'Start your own'),
+    h('p', {}, 'Add some options, then send your friends the link.'),
+    h('a', { class: 'main', href: '#/new' }, 'Make a poll'),
+    myPolls().length > 0 && h('section', {}, h('h2', {}, 'Polls you made on this device'),
+      h('ul', { class: 'mine' }, myPolls().map((p) => h('li', {}, h('a', { href: adminLink(p.admin) }, p.title))))));
+}
+
+// ---------- making a poll ----------
+
+const myPolls = () => { const list = store.get('mine'); return Array.isArray(list) ? list : []; };
+const forgetPoll = (admin) => store.set('mine', myPolls().filter((p) => p.admin !== admin));
+
+function newPage() {
+  const title = h('input', { id: 'title', type: 'text', maxlength: '120', required: true, autocomplete: 'off' });
+  const about = h('textarea', { id: 'about', rows: '2', maxlength: '1000' });
+  const options = h('textarea', { id: 'options', rows: '6', required: true, 'aria-describedby': 'options-help', oninput: refresh });
+  const helpText = h('p', { id: 'options-help', class: 'help' });
+  const seats = h('input', { id: 'seats', type: 'number', inputmode: 'numeric', min: '2', max: '49', value: '2' });
+  const seatsRow = h('div', { class: 'field' }, h('label', { for: 'seats' }, 'Number of winners'), seats);
+  const depth = h('input', { id: 'depth', type: 'number', inputmode: 'numeric', min: '1', max: '50', 'aria-describedby': 'depth-help' });
+  const method = h('select', { id: 'method', onchange: explain });
+  const how = h('p', { class: 'help' });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const send = h('button', { class: 'main' }, 'Create poll');
+  const kinds = [['SW', 'One winner'], ['MW', 'Several winners'], ['SO', 'Just a ranking']].map(([value, label], i) =>
+    h('label', { class: 'choice' }, h('input', { type: 'radio', name: 'kind', value, checked: i === 0, onchange: pickKind }), label));
+  const kind = () => form.querySelector('[name=kind]:checked').value;
+  const lines = () => options.value.split('\n').map((x) => x.trim()).filter(Boolean);
+
+  function refresh() {
+    const n = lines().length;
+    helpText.textContent = `Put each option on its own line.${n ? ` ${plural(n, 'option')} so far.` : ''}`;
+  }
+  function explain() { how.textContent = METHODS[method.value].how; }
+  function pickKind() {
+    const k = kind();
+    seatsRow.hidden = k !== 'MW';
+    seats.disabled = k !== 'MW';
+    method.replaceChildren(...Object.keys(METHODS).filter((c) => c.startsWith(k)).map((c) => h('option', { value: c }, METHODS[c].name)));
+    explain();
+  }
+
+  async function submit(e) {
+    e.preventDefault();
+    if (send.disabled) return;
+    error.textContent = '';
+    send.disabled = true;
+    send.textContent = 'Creating…';
+    try {
+      const made = await rpc('create_poll', {
+        p_title: title.value, p_description: about.value, p_options: lines(), p_typekey: method.value,
+        p_seat_count: kind() === 'MW' ? Number(seats.value) : null,
+        p_max_depth: depth.value ? Number(depth.value) : null,
+      });
+      store.set('mine', [{ title: title.value.trim(), admin: made.admin_code }, ...myPolls()]);
+      // Replace this page in the history, so Back doesn't return to a filled-in form.
+      location.replace(adminLink(made.admin_code));
+    } catch (err) {
+      error.textContent = err.message;
+      send.disabled = false;
+      send.textContent = 'Create poll';
+    }
+  }
+
+  const form = h('form', { onsubmit: submit },
+    h('div', { class: 'field' }, h('label', { for: 'title' }, 'What are you deciding?'), title),
+    h('div', { class: 'field' }, h('label', { for: 'about' }, 'Description (optional)'), about),
+    h('div', { class: 'field' }, h('label', { for: 'options' }, 'Options'), options, helpText),
+    h('fieldset', { class: 'field' }, h('legend', {}, 'Result'), kinds),
+    seatsRow,
+    h('div', { class: 'field' }, h('label', { for: 'method' }, 'Counting method'), method, how),
+    h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank (optional)'), depth,
+      h('p', { id: 'depth-help', class: 'help' }, 'Leave this empty to let people rank everything. A limit helps with long lists.')),
+    error, send);
+  show('Make a poll', h('h1', {}, 'Make a poll'), form);
+  pickKind();
+  refresh();
+}
+
+// ---------- managing a poll ----------
+
+const fullLink = (hash) => new URL(hash, location.href).href;
+
+function linkBox(id, label, url, help) {
+  const field = h('input', { id, type: 'text', readonly: true, 'aria-describedby': `${id}-help`, onfocus: () => field.select() });
+  field.value = url;
+  const button = h('button', { type: 'button', class: 'main', 'aria-label': `Copy ${label.toLowerCase()}`, onclick: copy }, 'Copy');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      button.textContent = 'Copied';
+      announce(`${label} copied`);
+      setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+    } catch {
+      field.focus();
+      announce('Copying is blocked. The link is selected, so you can copy it yourself.');
+    }
+  }
+  return h('div', { class: 'field' }, h('label', { for: id }, label), h('div', { class: 'copy' }, field, button), h('p', { id: `${id}-help`, class: 'help' }, help));
+}
+
+function managePage(poll, admin) {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const buttons = h('div', { class: 'actions' });
+
+  async function toggle(e) {
+    e.target.disabled = true;
+    error.textContent = '';
+    try {
+      const next = await rpc('set_poll_open', { p_admin_token: admin, p_open: !poll.is_open });
+      managePage(next, admin);
+      announce(next.is_open ? 'Voting is open' : 'Voting is closed');
+      app.focus();
+    } catch (err) { error.textContent = err.message; e.target.disabled = false; }
+  }
+
+  function askDelete() {
+    const keep = h('button', { type: 'button', class: 'plain', onclick: () => { drawButtons(); buttons.querySelector('.danger').focus(); } }, 'Keep poll');
+    buttons.replaceChildren(
+      h('p', { class: 'ask' }, `Delete “${poll.title}” and its ${plural(poll.ballots, 'ballot')}? This can’t be undone.`),
+      h('button', { type: 'button', class: 'main red', onclick: remove }, 'Delete poll'), keep);
+    keep.focus();
+  }
+
+  async function remove(e) {
+    e.target.disabled = true;
+    error.textContent = '';
+    try {
+      await rpc('delete_poll', { p_admin_token: admin });
+      forgetPoll(admin);
+      show('Poll deleted', h('h1', {}, 'Poll deleted'), h('p', {}, `“${poll.title}” and its ballots are gone.`), h('a', { class: 'main', href: '#/' }, 'Go to start'));
+      app.focus();
+    } catch (err) { error.textContent = err.message; e.target.disabled = false; }
+  }
+
+  function drawButtons() {
+    buttons.replaceChildren(
+      h('button', { type: 'button', class: 'main', onclick: toggle }, poll.is_open ? 'Close voting' : 'Reopen voting'),
+      h('a', { class: 'plain', href: resultsLink(poll.share_code) }, 'See results'),
+      h('a', { class: 'plain', href: voteLink(poll.share_code) }, 'Go to ballot'),
+      h('button', { type: 'button', class: 'plain danger', onclick: askDelete }, 'Delete poll'));
+  }
+
+  show(`Manage: ${poll.title}`, h('h1', {}, poll.title),
+    h('p', {}, `Voting is ${poll.is_open ? 'open' : 'closed'}. ${plural(poll.ballots, 'ballot')} so far.`),
+    linkBox('share', 'Voting link', fullLink(voteLink(poll.share_code)), 'Send this one to everyone who should vote.'),
+    linkBox('admin', 'Admin link', fullLink(adminLink(admin)), 'Save this one and keep it private. Anyone who has it can close or delete the poll, and it can’t be replaced if you lose it.'),
+    buttons, error);
+  drawButtons();
 }
 
 // ---------- voting ----------
@@ -260,24 +410,32 @@ function drawResult(code, rows) {
   return out;
 }
 
-// ---------- routing: #/  #/p/CODE  #/p/CODE/results ----------
+// ---------- routing: #/  #/new  #/p/CODE  #/p/CODE/results  #/a/ADMIN ----------
 
 let visit = 0;
 async function route() {
   const mine = ++visit;
   const isCurrent = () => mine === visit;
-  const match = location.hash.match(/^#\/p\/([^/]+)(\/results)?\/?$/);
+  if (location.hash === '#/new') return newPage();
+  const match = location.hash.match(/^#\/([pa])\/([^/]+)(\/results)?\/?$/);
   if (!match) return home();
   let code;
-  try { code = decodeURIComponent(match[1]); } catch { code = match[1]; }
+  try { code = decodeURIComponent(match[2]); } catch { code = match[2]; }
   show('', h('p', {}, 'Loading…'));
   try {
+    if (match[1] === 'a') {
+      const managed = await rpc('get_admin_poll', { p_admin_token: code });
+      if (!isCurrent()) return;
+      if (managed) return managePage(managed, code);
+      forgetPoll(code);
+      return show('Poll not found', h('h1', {}, 'Poll not found'), h('p', {}, 'This admin link is wrong, or the poll was deleted.'), h('a', { class: 'main', href: '#/' }, 'Go to start'));
+    }
     const poll = await rpc('get_poll', { p_access_token: code });
     if (!isCurrent()) return;
     if (!poll) {
       return show('Poll not found', h('h1', {}, 'Poll not found'), h('p', {}, 'Check the link or share code, then try again.'), h('a', { class: 'main', href: '#/' }, 'Enter a code'));
     }
-    if (match[2]) await resultsPage(poll, code, isCurrent);
+    if (match[3]) await resultsPage(poll, code, isCurrent);
     else votePage(poll, code);
   } catch (err) {
     if (isCurrent()) showError(err.message, route);

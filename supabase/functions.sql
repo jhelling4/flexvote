@@ -3153,3 +3153,153 @@ REVOKE ALL ON FUNCTION public.submit_ballot(text, text, uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_poll(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_ballot(text, text, uuid[]) TO anon, authenticated;
 REVOKE ALL ON FUNCTION public.stv_stage2_test(uuid, uuid) FROM PUBLIC, anon, authenticated;
+
+-- ---------- Creating and managing polls by admin link ----------
+
+-- Create a ranked poll. Returns the public share code and the private admin code.
+CREATE FUNCTION public.create_poll(
+    p_title text, p_description text, p_options text[],
+    p_typekey text, p_seat_count integer, p_max_depth integer)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+    v_title   text := btrim(coalesce(p_title, ''));
+    v_desc    text := nullif(btrim(coalesce(p_description, '')), '');
+    v_labels  text[];
+    v_count   integer;
+    v_outcome text := left(p_typekey, 2);
+    v_seats   integer;
+    v_depth   integer;
+    v_poll    uuid;
+    v_share   text;
+    v_admin   text;
+BEGIN
+    IF v_title = '' OR length(v_title) > 120 THEN
+        RAISE EXCEPTION 'Add a title of 120 characters or fewer.';
+    END IF;
+    IF length(v_desc) > 1000 THEN
+        RAISE EXCEPTION 'Keep the description to 1,000 characters or fewer.';
+    END IF;
+    IF p_typekey IS NULL OR p_typekey NOT IN (
+        'SWBO','SWCO','SWBU','SWBA','SWIT','SWIB','SWIC',
+        'MWBO','MWCO','MWBU','MWBA','MWST','MWSB','MWSC','SOBO','SOCO') THEN
+        RAISE EXCEPTION 'Choose a counting method.';
+    END IF;
+    IF coalesce(cardinality(p_options), 0) > 200 THEN
+        RAISE EXCEPTION 'A poll can have at most 50 options.';
+    END IF;
+
+    SELECT array_agg(btrim(x) ORDER BY pos) INTO v_labels
+    FROM unnest(p_options) WITH ORDINALITY AS t(x, pos)
+    WHERE btrim(x) <> '';
+    v_count := coalesce(cardinality(v_labels), 0);
+
+    IF v_count < 2 THEN
+        RAISE EXCEPTION 'Add at least two options.';
+    END IF;
+    IF v_count > 50 THEN
+        RAISE EXCEPTION 'A poll can have at most 50 options.';
+    END IF;
+    IF EXISTS (SELECT 1 FROM unnest(v_labels) AS x WHERE length(x) > 100) THEN
+        RAISE EXCEPTION 'Keep each option to 100 characters or fewer.';
+    END IF;
+    IF (SELECT count(DISTINCT lower(x)) FROM unnest(v_labels) AS x) <> v_count THEN
+        RAISE EXCEPTION 'Two of the options are the same.';
+    END IF;
+
+    v_seats := CASE v_outcome WHEN 'SW' THEN 1 WHEN 'MW' THEN p_seat_count END;
+    IF v_outcome = 'MW' AND (v_seats IS NULL OR v_seats < 2 OR v_seats >= v_count) THEN
+        RAISE EXCEPTION 'Choose at least 2 winners, and fewer winners than options.';
+    END IF;
+
+    v_depth := coalesce(p_max_depth, v_count);
+    IF v_depth < coalesce(v_seats, 1) OR v_depth > v_count THEN
+        RAISE EXCEPTION 'Let people rank between % and % options.', coalesce(v_seats, 1), v_count;
+    END IF;
+
+    -- Anyone can create polls, so cap the total to limit spam.
+    IF (SELECT count(*) FROM public.polls WHERE created_at > now() - interval '1 hour') >= 60 THEN
+        RAISE EXCEPTION 'Too many polls have been created in the last hour. Try again later.';
+    END IF;
+
+    -- The first 12 characters of a random UUID are fully random.
+    v_share := left(replace(gen_random_uuid()::text, '-', ''), 12) || left(gen_random_uuid()::text, 4);
+    v_admin := replace(gen_random_uuid()::text, '-', '');
+
+    INSERT INTO public.polls (title, description, outcome, format, typekey,
+                              candidate_count, seat_count, config, access_token, admin_token)
+    VALUES (v_title, v_desc, v_outcome, right(p_typekey, 2), p_typekey,
+            v_count, v_seats, jsonb_build_object('max_depth', v_depth), v_share, v_admin)
+    RETURNING id INTO v_poll;
+
+    INSERT INTO public.options (poll_id, label, display_order)
+    SELECT v_poll, x, pos::integer
+    FROM unnest(v_labels) WITH ORDINALITY AS t(x, pos);
+
+    RETURN jsonb_build_object('share_code', v_share, 'admin_code', v_admin);
+END;
+$$;
+
+-- What the manage page shows. Never returns names or individual ballots.
+CREATE FUNCTION public.get_admin_poll(p_admin_token text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT jsonb_build_object(
+        'title',      p.title,
+        'share_code', p.access_token,
+        'is_open',    p.status = 'open' AND (p.closes_at IS NULL OR p.closes_at > now()),
+        'ballots',    (SELECT count(*) FROM public.ballots b WHERE b.poll_id = p.id))
+    FROM public.polls p
+    WHERE p.admin_token = p_admin_token;
+$$;
+
+-- Close or reopen voting.
+CREATE FUNCTION public.set_poll_open(p_admin_token text, p_open boolean)
+RETURNS jsonb
+LANGUAGE plpgsql
+VOLATILE SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    UPDATE public.polls
+    SET status    = CASE WHEN p_open THEN 'open' ELSE 'closed' END,
+        closed_at = CASE WHEN p_open THEN NULL ELSE now() END,
+        closes_at = CASE WHEN p_open AND closes_at <= now() THEN NULL ELSE closes_at END
+    WHERE admin_token = p_admin_token;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Poll not found.';
+    END IF;
+    RETURN public.get_admin_poll(p_admin_token);
+END;
+$$;
+
+-- Permanently delete one poll with its options and ballots.
+CREATE FUNCTION public.delete_poll(p_admin_token text)
+RETURNS boolean
+LANGUAGE plpgsql
+VOLATILE SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    DELETE FROM public.polls WHERE admin_token = p_admin_token;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Poll not found.';
+    END IF;
+    RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.create_poll(text, text, text[], text, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_admin_poll(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.set_poll_open(text, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.delete_poll(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.create_poll(text, text, text[], text, integer, integer) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_admin_poll(text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.set_poll_open(text, boolean) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_poll(text) TO anon, authenticated;

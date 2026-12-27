@@ -1,7 +1,7 @@
 -- Copy of the live Flex Vote tables and access rules, taken 2026-12-26.
 -- To rebuild from scratch, run this file first, then functions.sql.
 -- Visitors get no direct access to these tables. They go through
--- get_poll, submit_ballot and the tally functions instead.
+-- the functions in functions.sql instead.
 
 CREATE TABLE public.polls (
     id uuid NOT NULL DEFAULT gen_random_uuid(),

@@ -11,8 +11,12 @@ counting live in Supabase.
 - Vote: `https://jhelling4.github.io/flexvote/#/p/SHARE-CODE`
 - Results: `https://jhelling4.github.io/flexvote/#/p/SHARE-CODE/results`
 
+- Make a poll: `https://jhelling4.github.io/flexvote/#/new`
+- Manage a poll: `https://jhelling4.github.io/flexvote/#/a/ADMIN-CODE`
+
 The share code is the poll's `access_token` in the `polls` table. Anyone with
-it can vote and see the results.
+it can vote and see the results. The admin code is the poll's `admin_token`.
+Anyone with it can close, reopen or delete the poll.
 
 ## Files
 
@@ -24,7 +28,7 @@ it can vote and see the results.
 
 ## Keep out of this repo
 
-It's public, so don't add ballot CSVs, share codes, or a Supabase secret or
+It's public, so don't add ballot CSVs, share or admin codes, or a Supabase secret or
 `service_role` key.
 
 ## Try it on your computer
