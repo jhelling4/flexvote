@@ -96,7 +96,9 @@ function newPage() {
   const helpText = h('p', { id: 'options-help', class: 'help' });
   const seats = h('input', { id: 'seats', type: 'number', inputmode: 'numeric', min: '2', max: '49', value: '2' });
   const seatsRow = h('div', { class: 'field' }, h('label', { for: 'seats' }, 'Number of winners'), seats);
-  const depth = h('input', { id: 'depth', type: 'number', inputmode: 'numeric', min: '1', max: '50', 'aria-describedby': 'depth-help' });
+  const depth = h('input', { id: 'depth', type: 'number', inputmode: 'numeric', min: '2', max: '50', 'aria-describedby': 'depth-help', oninput: drawLeast });
+  const least = h('select', { id: 'least', 'aria-describedby': 'least-help', onchange: () => { wantedLeast = Number(least.value); } });
+  let wantedLeast = 2;
   const method = h('select', { id: 'method', onchange: explain });
   const how = h('p', { class: 'help' });
   const error = h('p', { class: 'error', role: 'alert' });
@@ -109,6 +111,14 @@ function newPage() {
   function refresh() {
     const n = lines().length;
     helpText.textContent = `Put each option on its own line.${n ? ` ${plural(n, 'option')} so far.` : ''}`;
+    drawLeast();
+  }
+  // Offer 2 up to the most a person can rank, or up to every option if that is blank.
+  function drawLeast() {
+    const n = lines().length;
+    const top = Math.max(2, Math.min(Number(depth.value) || n, n));
+    const chosen = Math.min(wantedLeast, top);
+    least.replaceChildren(...Array.from({ length: top - 1 }, (_, i) => h('option', { value: i + 2, selected: i + 2 === chosen }, String(i + 2))));
   }
   function explain() { how.textContent = METHODS[method.value].how; }
   function pickKind() {
@@ -130,6 +140,7 @@ function newPage() {
         p_title: title.value, p_description: about.value, p_options: lines(), p_typekey: method.value,
         p_seat_count: kind() === 'MW' ? Number(seats.value) : null,
         p_max_depth: depth.value ? Number(depth.value) : null,
+        p_min_depth: Number(least.value),
       });
       store.set('mine', [{ title: title.value.trim(), admin: made.admin_code }, ...myPolls()]);
       // Replace this page in the history, so Back doesn't return to a filled-in form.
@@ -150,6 +161,8 @@ function newPage() {
     h('div', { class: 'field' }, h('label', { for: 'method' }, 'Counting method'), method, how),
     h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank (optional)'), depth,
       h('p', { id: 'depth-help', class: 'help' }, 'Leave this empty to let people rank everything. A limit helps with long lists.')),
+    h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least,
+      h('p', { id: 'least-help', class: 'help' }, 'Ballots with fewer than this can’t be submitted.')),
     error, send);
   show('Make a poll', h('h1', {}, 'Make a poll'), form);
   pickKind();
@@ -242,6 +255,7 @@ function votePage(poll, code) {
   const draft = store.get(draftKey) || {};
   let ranking = (Array.isArray(draft.ranking) ? draft.ranking : []).filter((id) => byId.has(id)).slice(0, poll.max_depth);
   const max = Math.min(poll.max_depth, poll.options.length);
+  const min = Math.min(poll.min_depth || 1, max);
 
   const name = h('input', { id: 'name', type: 'text', maxlength: '80', autocomplete: 'name', oninput: save });
   name.value = draft.name || '';
@@ -291,13 +305,14 @@ function votePage(poll, code) {
     poolTitle.textContent = !left.length ? 'Everything is ranked' : full ? 'Your ballot is full' : ranking.length ? 'What’s next?' : 'Pick your favorite';
     pool.replaceChildren(...left.map((o) => h('li', {},
       h('button', { type: 'button', 'data-key': `add:${o.id}`, disabled: full, onclick: () => change([...ranking, o.id], `${o.label} is number ${ranking.length + 1}`) }, o.label))));
-    count.textContent = `${ranking.length} of ${max} ranked.${ranking.length < max ? ' You can stop whenever you like.' : ''}`;
-    send.disabled = !ranking.length;
+    const short = min - ranking.length;
+    count.textContent = `${ranking.length} of ${max} ranked.${short > 0 && min > 1 ? ` Rank at least ${short} more to submit.` : short <= 0 && ranking.length < max ? ' You can stop whenever you like.' : ''}`;
+    send.disabled = short > 0;
   }
 
   async function submit(e) {
     e.preventDefault();
-    if (!ranking.length || send.disabled) return;
+    if (ranking.length < min || send.disabled) return;
     error.textContent = '';
     send.disabled = true;
     send.textContent = 'Submitting…';
@@ -316,12 +331,19 @@ function votePage(poll, code) {
 
   show(poll.title, h('h1', {}, poll.title),
     poll.description && h('p', {}, poll.description),
-    h('p', {}, max < poll.options.length ? `Rank up to ${max} of the ${poll.options.length} options, best first.` : 'Rank the options, best first.'),
+    h('p', {}, instructions(min, max, poll.options.length)),
     h('form', { onsubmit: submit },
       h('section', { class: 'paper' }, h('h2', {}, 'Your ballot'), picks, count),
       poolTitle, pool,
       h('div', { class: 'stack' }, h('label', { for: 'name' }, 'Your name (optional)'), name, error, send)));
   draw();
+}
+
+function instructions(min, max, total) {
+  if (min === total) return `Rank all ${total} options, best first.`;
+  if (min === max) return `Rank ${max} of the ${total} options, best first.`;
+  if (min > 1) return `Rank ${min} to ${max} of the ${total} options, best first.`;
+  return max < total ? `Rank up to ${max} of the ${total} options, best first.` : 'Rank the options, best first.';
 }
 
 function votedPage(poll, code, fresh) {

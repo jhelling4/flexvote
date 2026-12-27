@@ -32,6 +32,7 @@ BEGIN
         'typekey',     v_poll.typekey,
         'seat_count',  v_poll.seat_count,
         'max_depth',   LEAST(COALESCE((v_poll.config ->> 'max_depth')::integer, v_poll.candidate_count), v_poll.candidate_count),
+        'min_depth',   COALESCE((v_poll.config ->> 'min_depth')::integer, 1),
         'closes_at',   v_poll.closes_at,
         'is_open',     v_poll.status = 'open' AND (v_poll.closes_at IS NULL OR v_poll.closes_at > now()),
         'options',     COALESCE((
@@ -481,6 +482,9 @@ BEGIN
     END IF;
     IF v_count > v_max THEN
         RAISE EXCEPTION 'You can rank at most % options.', v_max;
+    END IF;
+    IF v_count < (v_poll.config ->> 'min_depth')::integer THEN
+        RAISE EXCEPTION 'Rank at least % options.', v_poll.config ->> 'min_depth';
     END IF;
     IF (SELECT count(DISTINCT x) FROM unnest(p_ranking) AS x) <> v_count THEN
         RAISE EXCEPTION 'Each option can only be ranked once.';
@@ -3159,7 +3163,8 @@ REVOKE ALL ON FUNCTION public.stv_stage2_test(uuid, uuid) FROM PUBLIC, anon, aut
 -- Create a ranked poll. Returns the public share code and the private admin code.
 CREATE FUNCTION public.create_poll(
     p_title text, p_description text, p_options text[],
-    p_typekey text, p_seat_count integer, p_max_depth integer)
+    p_typekey text, p_seat_count integer, p_max_depth integer,
+    p_min_depth integer DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql
 VOLATILE SECURITY DEFINER
@@ -3220,6 +3225,11 @@ BEGIN
         RAISE EXCEPTION 'Let people rank between % and % options.', coalesce(v_seats, 1), v_count;
     END IF;
 
+    -- Left out (as older copies of the page do), there is no minimum.
+    IF p_min_depth IS NOT NULL AND (p_min_depth < 2 OR p_min_depth > v_depth) THEN
+        RAISE EXCEPTION 'The minimum to rank must be between 2 and %.', v_depth;
+    END IF;
+
     -- Anyone can create polls, so cap the total to limit spam.
     IF (SELECT count(*) FROM public.polls WHERE created_at > now() - interval '1 hour') >= 60 THEN
         RAISE EXCEPTION 'Too many polls have been created in the last hour. Try again later.';
@@ -3232,7 +3242,7 @@ BEGIN
     INSERT INTO public.polls (title, description, outcome, format, typekey,
                               candidate_count, seat_count, config, access_token, admin_token)
     VALUES (v_title, v_desc, v_outcome, right(p_typekey, 2), p_typekey,
-            v_count, v_seats, jsonb_build_object('max_depth', v_depth), v_share, v_admin)
+            v_count, v_seats, jsonb_strip_nulls(jsonb_build_object('max_depth', v_depth, 'min_depth', p_min_depth)), v_share, v_admin)
     RETURNING id INTO v_poll;
 
     INSERT INTO public.options (poll_id, label, display_order)
@@ -3295,11 +3305,11 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.create_poll(text, text, text[], text, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.create_poll(text, text, text[], text, integer, integer, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.get_admin_poll(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.set_poll_open(text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.delete_poll(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.create_poll(text, text, text[], text, integer, integer) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.create_poll(text, text, text[], text, integer, integer, integer) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_admin_poll(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.set_poll_open(text, boolean) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_poll(text) TO anon, authenticated;
