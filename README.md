@@ -16,7 +16,8 @@ counting live in Supabase.
 
 The share code is the poll's `access_token` in the `polls` table. Anyone with
 it can vote and see the results. The admin code is the poll's `admin_token`.
-Anyone with it can close, reopen or delete the poll.
+Anyone with it can see and delete ballots, including the names on them, and
+close, reopen or delete the poll.
 
 ## Files
 

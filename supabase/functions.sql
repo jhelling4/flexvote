@@ -3313,3 +3313,54 @@ GRANT EXECUTE ON FUNCTION public.create_poll(text, text, text[], text, integer, 
 GRANT EXECUTE ON FUNCTION public.get_admin_poll(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.set_poll_open(text, boolean) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_poll(text) TO anon, authenticated;
+
+-- Every ballot in a poll, with names, for whoever has its admin code.
+CREATE FUNCTION public.get_admin_ballots(p_admin_token text)
+RETURNS jsonb
+LANGUAGE sql
+STABLE SECURITY DEFINER
+SET search_path = ''
+AS $$
+    SELECT jsonb_build_object(
+        'title', p.title,
+        'ballots', COALESCE((
+            SELECT jsonb_agg(jsonb_build_object(
+                       'id',           b.id,
+                       'name',         b.voter_name,
+                       'submitted_at', b.submitted_at,
+                       'ranking',      COALESCE((
+                           SELECT jsonb_agg(o.label ORDER BY r.rank)
+                           FROM public.rankings r
+                           JOIN public.options o ON o.id = r.option_id
+                           WHERE r.ballot_id = b.id), '[]'::jsonb))
+                   ORDER BY b.submitted_at, b.id)
+            FROM public.ballots b
+            WHERE b.poll_id = p.id), '[]'::jsonb))
+    FROM public.polls p
+    WHERE p.admin_token = p_admin_token;
+$$;
+
+-- Permanently delete one ballot. The admin code must belong to that ballot's poll.
+CREATE FUNCTION public.delete_ballot(p_admin_token text, p_ballot_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+VOLATILE SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    DELETE FROM public.ballots b
+    USING public.polls p
+    WHERE b.id = p_ballot_id
+      AND p.id = b.poll_id
+      AND p.admin_token = p_admin_token;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Ballot not found. It may already be deleted.';
+    END IF;
+    RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_admin_ballots(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.delete_ballot(text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_admin_ballots(text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_ballot(text, uuid) TO anon, authenticated;

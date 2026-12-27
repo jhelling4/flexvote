@@ -48,6 +48,7 @@ async function rpc(name, args) {
 const voteLink = (code) => `#/p/${encodeURIComponent(code)}`;
 const resultsLink = (code) => `${voteLink(code)}/results`;
 const adminLink = (admin) => `#/a/${encodeURIComponent(admin)}`;
+const ballotsLink = (admin) => `${adminLink(admin)}/ballots`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function show(title, ...nodes) {
@@ -234,6 +235,7 @@ function managePage(poll, admin) {
   function drawButtons() {
     buttons.replaceChildren(
       h('button', { type: 'button', class: 'main', onclick: toggle }, poll.is_open ? 'Close voting' : 'Reopen voting'),
+      h('a', { class: 'plain', href: ballotsLink(admin) }, 'See ballots'),
       h('a', { class: 'plain', href: resultsLink(poll.share_code) }, 'See results'),
       h('a', { class: 'plain', href: voteLink(poll.share_code) }, 'Go to ballot'),
       h('button', { type: 'button', class: 'plain danger', onclick: askDelete }, 'Delete poll'));
@@ -242,9 +244,59 @@ function managePage(poll, admin) {
   show(`Manage: ${poll.title}`, h('h1', {}, poll.title),
     h('p', {}, `Voting is ${poll.is_open ? 'open' : 'closed'}. ${plural(poll.ballots, 'ballot')} so far.`),
     linkBox('share', 'Voting link', fullLink(voteLink(poll.share_code)), 'Send this one to everyone who should vote.'),
-    linkBox('admin', 'Admin link', fullLink(adminLink(admin)), 'Save this one and keep it private. Anyone who has it can close or delete the poll, and it can’t be replaced if you lose it.'),
+    linkBox('admin', 'Admin link', fullLink(adminLink(admin)), 'Save this one and keep it private. Anyone who has it can see and delete ballots, and close or delete the poll. It can’t be replaced if you lose it.'),
     buttons, error);
   drawButtons();
+}
+
+function ballotsPage(data, admin) {
+  const { title, ballots } = data;
+  const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  function card(ballot) {
+    const who = ballot.name || 'No name';
+    const error = h('p', { class: 'error', role: 'alert' });
+    const buttons = h('div', { class: 'actions' });
+
+    function drawButton() {
+      buttons.replaceChildren(h('button', { type: 'button', class: 'plain danger', 'aria-label': `Delete ballot from ${who}`, onclick: ask }, 'Delete ballot'));
+    }
+    function ask() {
+      const keep = h('button', { type: 'button', class: 'plain', onclick: () => { drawButton(); buttons.querySelector('button').focus(); } }, 'Keep ballot');
+      buttons.replaceChildren(
+        h('p', { class: 'ask' }, `Delete this ballot from ${ballot.name || 'a voter with no name'}? This can’t be undone.`),
+        h('button', { type: 'button', class: 'main red', onclick: remove }, 'Delete ballot'), keep);
+      keep.focus();
+    }
+    async function remove(e) {
+      e.target.disabled = true;
+      error.textContent = '';
+      try {
+        await rpc('delete_ballot', { p_admin_token: admin, p_ballot_id: ballot.id });
+        const row = buttons.closest('li');
+        ballots.splice(ballots.indexOf(ballot), 1);
+        row.remove();
+        drawCount();
+        announce(`Ballot from ${who} deleted`);
+        app.focus({ preventScroll: true });
+      } catch (err) { error.textContent = err.message; e.target.disabled = false; }
+    }
+
+    drawButton();
+    return h('li', {}, h('details', {},
+      h('summary', {}, h('span', { class: 'who' }, who), h('small', {}, when.format(new Date(ballot.submitted_at)))),
+      h('ol', { class: 'ranked' }, ballot.ranking.map((label) => h('li', {}, label))),
+      buttons, error));
+  }
+
+  const count = h('p', {});
+  function drawCount() {
+    count.textContent = ballots.length ? `${plural(ballots.length, 'ballot')}, oldest first. Open one to see its ranking.` : 'No ballots yet.';
+  }
+  drawCount();
+  show(`Ballots: ${title}`, h('h1', {}, 'Ballots'), h('p', {}, title), count,
+    h('ul', { class: 'ballots' }, ballots.map(card)),
+    h('a', { class: 'plain', href: adminLink(admin) }, 'Back to managing this poll'));
 }
 
 // ---------- voting ----------
@@ -263,7 +315,7 @@ function votePage(poll, code) {
   const max = Math.min(poll.max_depth, poll.options.length);
   const min = Math.min(poll.min_depth || 1, max);
 
-  const name = h('input', { id: 'name', type: 'text', maxlength: '80', autocomplete: 'name', oninput: save });
+  const name = h('input', { id: 'name', type: 'text', maxlength: '80', autocomplete: 'name', 'aria-describedby': 'name-help', oninput: save });
   name.value = draft.name || '';
   const picks = h('ol', { class: 'ballot' });
   const pool = h('ul', { class: 'pool' });
@@ -341,7 +393,8 @@ function votePage(poll, code) {
     h('form', { onsubmit: submit },
       h('section', { class: 'paper' }, h('h2', {}, 'Your ballot'), picks, count),
       poolTitle, pool,
-      h('div', { class: 'stack' }, h('label', { for: 'name' }, 'Your name (optional)'), name, error, send)));
+      h('div', { class: 'stack' }, h('label', { for: 'name' }, 'Your name (optional)'), name,
+        h('p', { id: 'name-help', class: 'help' }, 'Whoever runs this poll can see your ballot and the name on it.'), error, send)));
   draw();
 }
 
@@ -438,23 +491,24 @@ function drawResult(code, rows) {
   return out;
 }
 
-// ---------- routing: #/  #/new  #/p/CODE  #/p/CODE/results  #/a/ADMIN ----------
+// ---------- routing: #/  #/new  #/p/CODE  #/p/CODE/results  #/a/ADMIN  #/a/ADMIN/ballots ----------
 
 let visit = 0;
 async function route() {
   const mine = ++visit;
   const isCurrent = () => mine === visit;
   if (location.hash === '#/new') return newPage();
-  const match = location.hash.match(/^#\/([pa])\/([^/]+)(\/results)?\/?$/);
+  const match = location.hash.match(/^#\/([pa])\/([^/]+)(\/results|\/ballots)?\/?$/);
   if (!match) return home();
   let code;
   try { code = decodeURIComponent(match[2]); } catch { code = match[2]; }
   show('', h('p', {}, 'Loading…'));
   try {
     if (match[1] === 'a') {
-      const managed = await rpc('get_admin_poll', { p_admin_token: code });
+      const list = match[3] === '/ballots';
+      const managed = await rpc(list ? 'get_admin_ballots' : 'get_admin_poll', { p_admin_token: code });
       if (!isCurrent()) return;
-      if (managed) return managePage(managed, code);
+      if (managed) return list ? ballotsPage(managed, code) : managePage(managed, code);
       forgetPoll(code);
       return show('Poll not found', h('h1', {}, 'Poll not found'), h('p', {}, 'This admin link is wrong, or the poll was deleted.'), h('a', { class: 'main', href: '#/' }, 'Go to start'));
     }
@@ -463,7 +517,7 @@ async function route() {
     if (!poll) {
       return show('Poll not found', h('h1', {}, 'Poll not found'), h('p', {}, 'Check the link or share code, then try again.'), h('a', { class: 'main', href: '#/' }, 'Enter a code'));
     }
-    if (match[3]) await resultsPage(poll, code, isCurrent);
+    if (match[3] === '/results') await resultsPage(poll, code, isCurrent);
     else votePage(poll, code);
   } catch (err) {
     if (isCurrent()) showError(err.message, route);
