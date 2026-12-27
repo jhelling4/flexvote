@@ -29,6 +29,7 @@ BEGIN
         'id',          v_poll.id,
         'title',       v_poll.title,
         'description', v_poll.description,
+        'theme',       v_poll.theme,
         'typekey',     v_poll.typekey,
         'seat_count',  v_poll.seat_count,
         'max_depth',   LEAST(COALESCE((v_poll.config ->> 'max_depth')::integer, v_poll.candidate_count), v_poll.candidate_count),
@@ -3164,7 +3165,7 @@ REVOKE ALL ON FUNCTION public.stv_stage2_test(uuid, uuid) FROM PUBLIC, anon, aut
 CREATE FUNCTION public.create_poll(
     p_title text, p_description text, p_options text[],
     p_typekey text, p_seat_count integer, p_max_depth integer,
-    p_min_depth integer DEFAULT NULL)
+    p_min_depth integer DEFAULT NULL, p_theme text DEFAULT 'standard')
 RETURNS jsonb
 LANGUAGE plpgsql
 VOLATILE SECURITY DEFINER
@@ -3230,6 +3231,10 @@ BEGIN
         RAISE EXCEPTION 'The minimum to rank must be between 2 and %.', v_depth;
     END IF;
 
+    IF p_theme IS NULL OR p_theme NOT IN ('standard', 'centralism', 'managed', 'demokratia', 'consensus') THEN
+        RAISE EXCEPTION 'Choose a theme.';
+    END IF;
+
     -- Anyone can create polls, so cap the total to limit spam.
     IF (SELECT count(*) FROM public.polls WHERE created_at > now() - interval '1 hour') >= 60 THEN
         RAISE EXCEPTION 'Too many polls have been created in the last hour. Try again later.';
@@ -3240,9 +3245,9 @@ BEGIN
     v_admin := replace(gen_random_uuid()::text, '-', '');
 
     INSERT INTO public.polls (title, description, outcome, format, typekey,
-                              candidate_count, seat_count, config, access_token, admin_token)
+                              candidate_count, seat_count, config, access_token, admin_token, theme)
     VALUES (v_title, v_desc, v_outcome, right(p_typekey, 2), p_typekey,
-            v_count, v_seats, jsonb_strip_nulls(jsonb_build_object('max_depth', v_depth, 'min_depth', p_min_depth)), v_share, v_admin)
+            v_count, v_seats, jsonb_strip_nulls(jsonb_build_object('max_depth', v_depth, 'min_depth', p_min_depth)), v_share, v_admin, p_theme)
     RETURNING id INTO v_poll;
 
     INSERT INTO public.options (poll_id, label, display_order)
@@ -3263,6 +3268,7 @@ AS $$
     SELECT jsonb_build_object(
         'title',      p.title,
         'share_code', p.access_token,
+        'theme',      p.theme,
         'is_open',    p.status = 'open' AND (p.closes_at IS NULL OR p.closes_at > now()),
         'ballots',    (SELECT count(*) FROM public.ballots b WHERE b.poll_id = p.id))
     FROM public.polls p
@@ -3305,11 +3311,11 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.create_poll(text, text, text[], text, integer, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.create_poll(text, text, text[], text, integer, integer, integer, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.get_admin_poll(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.set_poll_open(text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.delete_poll(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.create_poll(text, text, text[], text, integer, integer, integer) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.create_poll(text, text, text[], text, integer, integer, integer, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_admin_poll(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.set_poll_open(text, boolean) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_poll(text) TO anon, authenticated;
@@ -3323,6 +3329,7 @@ SET search_path = ''
 AS $$
     SELECT jsonb_build_object(
         'title', p.title,
+        'theme', p.theme,
         'ballots', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
                        'id',           b.id,
@@ -3364,3 +3371,25 @@ REVOKE ALL ON FUNCTION public.get_admin_ballots(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.delete_ballot(text, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_admin_ballots(text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_ballot(text, uuid) TO anon, authenticated;
+
+-- Change how a poll looks.
+CREATE FUNCTION public.set_poll_theme(p_admin_token text, p_theme text)
+RETURNS boolean
+LANGUAGE plpgsql
+VOLATILE SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    IF p_theme IS NULL OR p_theme NOT IN ('standard', 'centralism', 'managed', 'demokratia', 'consensus') THEN
+        RAISE EXCEPTION 'Choose a theme.';
+    END IF;
+    UPDATE public.polls SET theme = p_theme WHERE admin_token = p_admin_token;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Poll not found.';
+    END IF;
+    RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.set_poll_theme(text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.set_poll_theme(text, text) TO anon, authenticated;

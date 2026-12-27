@@ -1,6 +1,7 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { METHODS, availableMethods, defaultMethod, readResult } from './methods.js';
 import { guidance } from './guidance.js';
+import { THEMES, applyTheme } from './themes.js';
 
 const app = document.getElementById('app');
 const announce = (text) => { document.getElementById('announce').textContent = text; };
@@ -56,6 +57,13 @@ function show(title, ...nodes) {
   app.replaceChildren(...nodes.filter(Boolean));
 }
 
+function themeField(current, onchange, help) {
+  const pick = h('select', { id: 'theme', 'aria-describedby': 'theme-help', onchange: () => onchange(pick.value) },
+    Object.entries(THEMES).map(([value, t]) => h('option', { value, selected: value === current }, t.name)));
+  const note = h('p', { id: 'theme-help', class: 'help' }, help);
+  return { pick, note, box: h('div', { class: 'field' }, h('label', { for: 'theme' }, 'Theme'), pick, note) };
+}
+
 function showError(message, retry) {
   show('Problem', h('h1', {}, 'That didn’t work'), h('p', { role: 'alert' }, message),
     retry && h('button', { class: 'main', onclick: retry }, 'Try again'));
@@ -64,6 +72,7 @@ function showError(message, retry) {
 // ---------- home ----------
 
 function home() {
+  applyTheme('standard');
   const input = h('input', { id: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', required: true });
   const submit = (e) => {
     e.preventDefault();
@@ -92,6 +101,8 @@ const myPolls = () => { const list = store.get('mine'); return Array.isArray(lis
 const forgetPoll = (admin) => store.set('mine', myPolls().filter((p) => p.admin !== admin));
 
 function newPage() {
+  applyTheme('standard');
+  const theme = themeField('standard', applyTheme, 'How the poll looks to everyone. This page shows a preview, and you can change it later.');
   const title = h('input', { id: 'title', type: 'text', maxlength: '120', required: true, autocomplete: 'off' });
   const about = h('textarea', { id: 'about', rows: '2', maxlength: '1000' });
   const options = h('textarea', { id: 'options', rows: '6', required: true, 'aria-describedby': 'options-help', oninput: refresh });
@@ -150,6 +161,7 @@ function newPage() {
         p_seat_count: kind() === 'MW' ? Number(seats.value) : null,
         p_max_depth: depth.value ? Number(depth.value) : null,
         p_min_depth: Number(least.value),
+        p_theme: theme.pick.value,
       });
       store.set('mine', [{ title: title.value.trim(), admin: made.admin_code }, ...myPolls()]);
       // Replace this page in the history, so Back doesn't return to a filled-in form.
@@ -170,6 +182,7 @@ function newPage() {
     h('div', { class: 'field' }, h('label', { for: 'method' }, 'Counting method'), method, how),
     h('div', { class: 'field' }, h('label', { for: 'depth' }, 'Most options a person can rank (optional)'), depth, depthHelp),
     h('div', { class: 'field' }, h('label', { for: 'least' }, 'Minimum options a person must rank'), least, leastHelp),
+    theme.box,
     error, send);
   show('Make a poll', h('h1', {}, 'Make a poll'), form);
   pickKind();
@@ -201,6 +214,26 @@ function linkBox(id, label, url, help) {
 function managePage(poll, admin) {
   const error = h('p', { class: 'error', role: 'alert' });
   const buttons = h('div', { class: 'actions' });
+  const theme = themeField(poll.theme, saveTheme, 'How the poll looks to everyone. Changes save right away.');
+
+  async function saveTheme(next) {
+    applyTheme(next);
+    theme.pick.disabled = true;
+    theme.note.textContent = 'Saving…';
+    try {
+      await rpc('set_poll_theme', { p_admin_token: admin, p_theme: next });
+      poll.theme = next;
+      theme.note.textContent = `Saved. Everyone now sees ${THEMES[next].name}.`;
+      announce('Theme saved');
+    } catch (err) {
+      applyTheme(poll.theme);
+      theme.pick.value = poll.theme;
+      theme.note.textContent = `The theme wasn’t changed. ${err.message}`;
+      announce(theme.note.textContent);
+    }
+    theme.pick.disabled = false;
+    theme.pick.focus({ preventScroll: true });
+  }
 
   async function toggle(e) {
     e.target.disabled = true;
@@ -227,6 +260,7 @@ function managePage(poll, admin) {
     try {
       await rpc('delete_poll', { p_admin_token: admin });
       forgetPoll(admin);
+      applyTheme('standard');
       show('Poll deleted', h('h1', {}, 'Poll deleted'), h('p', {}, `“${poll.title}” and its ballots are gone.`), h('a', { class: 'main', href: '#/' }, 'Go to start'));
       app.focus();
     } catch (err) { error.textContent = err.message; e.target.disabled = false; }
@@ -245,7 +279,7 @@ function managePage(poll, admin) {
     h('p', {}, `Voting is ${poll.is_open ? 'open' : 'closed'}. ${plural(poll.ballots, 'ballot')} so far.`),
     linkBox('share', 'Voting link', fullLink(voteLink(poll.share_code)), 'Send this one to everyone who should vote.'),
     linkBox('admin', 'Admin link', fullLink(adminLink(admin)), 'Save this one and keep it private. Anyone who has it can see and delete ballots, and close or delete the poll. It can’t be replaced if you lose it.'),
-    buttons, error);
+    theme.box, buttons, error);
   drawButtons();
 }
 
@@ -508,12 +542,14 @@ async function route() {
       const list = match[3] === '/ballots';
       const managed = await rpc(list ? 'get_admin_ballots' : 'get_admin_poll', { p_admin_token: code });
       if (!isCurrent()) return;
+      applyTheme(managed?.theme);
       if (managed) return list ? ballotsPage(managed, code) : managePage(managed, code);
       forgetPoll(code);
       return show('Poll not found', h('h1', {}, 'Poll not found'), h('p', {}, 'This admin link is wrong, or the poll was deleted.'), h('a', { class: 'main', href: '#/' }, 'Go to start'));
     }
     const poll = await rpc('get_poll', { p_access_token: code });
     if (!isCurrent()) return;
+    applyTheme(poll?.theme);
     if (!poll) {
       return show('Poll not found', h('h1', {}, 'Poll not found'), h('p', {}, 'Check the link or share code, then try again.'), h('a', { class: 'main', href: '#/' }, 'Enter a code'));
     }

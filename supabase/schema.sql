@@ -21,6 +21,8 @@ CREATE TABLE public.polls (
     closes_at timestamp with time zone,
     closed_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL DEFAULT now(),
+    theme text NOT NULL DEFAULT 'standard'::text,
+    CONSTRAINT theme_valid CHECK ((theme = ANY (ARRAY['standard'::text, 'centralism'::text, 'managed'::text, 'demokratia'::text, 'consensus'::text]))),
     CONSTRAINT polls_access_token_key UNIQUE (access_token),
     CONSTRAINT polls_admin_token_key UNIQUE (admin_token),
     CONSTRAINT polls_pkey PRIMARY KEY (id),
