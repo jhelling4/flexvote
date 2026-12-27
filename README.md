@@ -25,6 +25,7 @@ close, reopen or delete the poll.
 - `methods.js`: names and explanations for each counting method
 - `themes.js` and `themes.css`: the look of each poll theme
 - `guidance.js`: descriptions and recommendations on the Make a poll page
+- `manifest.webmanifest`, `install.js` and `icons/`: installing the site as an app
 - `config.js`: the Supabase address and public key
 - `supabase/`: a copy of the database tables, rules and functions
 - `.github/workflows/keep-alive.yml`: stops the free Supabase project pausing

@@ -2,6 +2,7 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import { METHODS, availableMethods, defaultMethod, readResult } from './methods.js';
 import { guidance } from './guidance.js';
 import { THEMES, applyTheme } from './themes.js';
+import { installSection } from './install.js';
 
 const app = document.getElementById('app');
 const announce = (text) => { document.getElementById('announce').textContent = text; };
@@ -77,11 +78,11 @@ function home() {
   const submit = (e) => {
     e.preventDefault();
     const raw = input.value.trim();
-    const fromLink = raw.match(/#\/p\/([^/?#\s]+)/);
+    const fromLink = raw.match(/#\/([pa])\/([^/?#\s]+)/);
     if (!raw) return;
     let code = raw;
-    if (fromLink) { try { code = decodeURIComponent(fromLink[1]); } catch { code = fromLink[1]; } }
-    location.hash = voteLink(code);
+    if (fromLink) { try { code = decodeURIComponent(fromLink[2]); } catch { code = fromLink[2]; } }
+    location.hash = fromLink?.[1] === 'a' ? adminLink(code) : voteLink(code);
   };
   show('', h('h1', {}, 'Settle it with a vote'),
     h('p', {}, 'Open the link your friend sent, or enter the share code here.'),
@@ -92,7 +93,8 @@ function home() {
     h('p', {}, 'Add some options, then send your friends the link.'),
     h('a', { class: 'main', href: '#/new' }, 'Make a poll'),
     myPolls().length > 0 && h('section', {}, h('h2', {}, 'Polls you made on this device'),
-      h('ul', { class: 'mine' }, myPolls().map((p) => h('li', {}, h('a', { href: adminLink(p.admin) }, p.title))))));
+      h('ul', { class: 'mine' }, myPolls().map((p) => h('li', {}, h('a', { href: adminLink(p.admin) }, p.title))))),
+    installSection(h));
 }
 
 // ---------- making a poll ----------
